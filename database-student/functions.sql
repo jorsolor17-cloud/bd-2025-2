@@ -23,6 +23,23 @@
 --
 -- TODO: Escribe la función aquí
 
+CREATE OR REPLACE FUNCTION calculate_order_subtotal(p_order_id INTEGER)
+RETURNS DECIMAL(10,2)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	s_subtotal DECIMAL(10,2) := 0;
+BEGIN
+	SELECT SUM(oi.subtotal)
+	INTO s_subtotal
+	FROM order_items oi
+	WHERE oi.order_id = p_order_id;
+
+	s_subtotal := COALESCE(s_subtotal, 0);
+	RETURN ROUND(s_subtotal::DECIMAL(10,2), 2);
+END;
+$$;
+
 
 
 -- FUNCIÓN 2: apply_discount
@@ -38,6 +55,28 @@
 --
 -- TODO: Escribe la función aquí
 
+CREATE OR REPLACE FUNCTION apply_discount(
+	p_price DECIMAL(10,2),
+	p_discount_percent DECIMAL(5,2)
+)
+RETURNS DECIMAL(10,2)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	base_price DECIMAL(10,2);
+	pct DECIMAL(5,2);
+BEGIN
+	base_price := COALESCE(p_price, 0);
+	pct := COALESCE(p_discount_percent, 0);
+
+	IF pct = 0 OR base_price = 0 THEN
+		RETURN ROUND(base_price, 2);
+	END IF;
+
+	RETURN ROUND(base_price * (1 - (pct / 100.0)), 2);
+END;
+$$;
+
 
 
 -- FUNCIÓN 3: calculate_tax
@@ -51,6 +90,18 @@
 -- - Redondea a 2 decimales
 --
 -- TODO: Escribe la función aquí
+
+CREATE OR REPLACE FUNCTION calculate_tax(p_subtotal DECIMAL(10,2))
+RETURNS DECIMAL(10,2)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	val DECIMAL(10,2);
+BEGIN
+	val := COALESCE(p_subtotal, 0);
+	RETURN ROUND(val * 0.16, 2);
+END;
+$$;
 
 
 
@@ -69,6 +120,27 @@
 --
 -- TODO: Escribe la función aquí
 
+CREATE OR REPLACE FUNCTION update_customer_statistics(p_customer_id INTEGER)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	v_rows_updated INTEGER;
+BEGIN
+	-- Calcular totales primero en variables y luego actualizar
+	UPDATE customers c
+	SET
+		total_spent = COALESCE((SELECT SUM(o.total) FROM orders o WHERE o.customer_id = p_customer_id AND o.status <> 'cancelled'), 0),
+		order_count = COALESCE((SELECT COUNT(*) FROM orders o WHERE o.customer_id = p_customer_id AND o.status <> 'cancelled'), 0)
+	WHERE c.id = p_customer_id;
+
+	GET DIAGNOSTICS v_rows_updated = ROW_COUNT;
+	RETURN v_rows_updated > 0;
+EXCEPTION WHEN OTHERS THEN
+	RETURN FALSE;
+END;
+$$;
+
 
 
 -- FUNCIÓN 5: check_product_availability
@@ -84,6 +156,22 @@
 -- - Retorna el resultado de la comparación
 --
 -- TODO: Escribe la función aquí
+
+CREATE OR REPLACE FUNCTION check_product_availability(p_product_id INTEGER, p_quantity INTEGER)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	stock_qty INTEGER;
+BEGIN
+	SELECT p.stock_quantity
+	INTO stock_qty
+	FROM products p
+	WHERE p.id = p_product_id;
+
+	RETURN COALESCE(stock_qty, 0) >= COALESCE(p_quantity, 0);
+END;
+$$;
 
 
 
@@ -101,6 +189,28 @@
 --
 -- TODO: Escribe la función aquí
 
+CREATE OR REPLACE FUNCTION calculate_profit_margin(p_product_id INTEGER)
+RETURNS DECIMAL(5,2)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	pr DECIMAL(10,2);
+	ct DECIMAL(10,2);
+	margin DECIMAL(10,6);
+BEGIN
+	SELECT price, cost INTO pr, ct FROM products WHERE id = p_product_id;
+	pr := COALESCE(pr, 0);
+	ct := COALESCE(ct, 0);
+
+	IF pr = 0 THEN
+		RETURN 0;
+	END IF;
+
+	margin := ((pr - ct) / pr) * 100;
+	RETURN ROUND(margin, 2);
+END;
+$$;
+
 
 
 -- FUNCIÓN 7: days_since_last_order
@@ -116,6 +226,22 @@
 --
 -- TODO: Escribe la función aquí
 
+CREATE OR REPLACE FUNCTION days_since_last_order(p_customer_id INTEGER)
+RETURNS INTEGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	last_ts TIMESTAMP;
+BEGIN
+	SELECT MAX(created_at) INTO last_ts FROM orders WHERE customer_id = p_customer_id;
+	IF last_ts IS NULL THEN
+		RETURN NULL;
+	END IF;
+
+	RETURN (CURRENT_DATE - last_ts::date);
+END;
+$$;
+
 
 
 -- FUNCIÓN 8: get_inventory_value
@@ -128,6 +254,18 @@
 -- - Usa COALESCE para retornar 0 si no hay productos
 --
 -- TODO: Escribe la función aquí
+
+CREATE OR REPLACE FUNCTION get_inventory_value()
+RETURNS DECIMAL(12,2)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+	total_val DECIMAL(12,2);
+BEGIN
+	SELECT COALESCE(SUM(stock_quantity * cost), 0) INTO total_val FROM products WHERE is_active = TRUE;
+	RETURN ROUND(COALESCE(total_val, 0), 2);
+END;
+$$;
 
 
 
